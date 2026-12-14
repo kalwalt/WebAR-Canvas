@@ -341,6 +341,130 @@ static void display_video_not_started() {
   CHECK(l.videoWidth == 640 && l.videoHeight == 480);
 }
 
+// --- ARDisplay: display projection and tap mapping ---
+
+// An off-centre pinhole projection for a 640x480 frame: fx = fy = 600 px, principal point
+// (330, 230), near 10, far 10000 (column-major, camera looking down -Z, image v down).
+static void pinholeProjection(double P[16]) {
+  const double W = 640.0, H = 480.0, f = 600.0, cx = 330.0, cy = 230.0, n = 10.0, far = 10000.0;
+  for (int i = 0; i < 16; ++i) P[i] = 0.0;
+  P[0] = 2.0 * f / W;
+  P[5] = 2.0 * f / H;
+  P[8] = 1.0 - 2.0 * cx / W;
+  P[9] = 2.0 * cy / H - 1.0;
+  P[10] = -(far + n) / (far - n);
+  P[11] = -1.0;
+  P[14] = -2.0 * far * n / (far - n);
+}
+
+// NDC of P * (X, Y, Z, 1).
+static void projectNdc(const double P[16], const double X[3], double &x, double &y) {
+  double clip[4];
+  for (int r = 0; r < 4; ++r) clip[r] = P[r] * X[0] + P[4 + r] * X[1] + P[8 + r] * X[2] + P[12 + r];
+  x = clip[0] / clip[3];
+  y = clip[1] / clip[3];
+}
+
+// Tracking-frame pixel that P gives for X (tracking pixel convention of ARDisplay.h).
+static void projectToPixel(const double P[16], const double X[3], double W, double H, double &u,
+                           double &v) {
+  double x, y;
+  projectNdc(P, X, x, y);
+  u = (x + 1.0) * 0.5 * W;
+  v = (1.0 - y) * 0.5 * H;
+}
+
+// Viewport NDC -> CSS client point, the canvas's client origin at (10, 20).
+static const double kRectLeft = 10.0, kRectTop = 20.0;
+static void ndcToClient(const ARDisplayLayout &l, double xn, double yn, double &cx, double &cy) {
+  const double vpTop = l.bufferHeight - l.viewport.y - l.viewport.height;
+  const double bx = l.viewport.x + (xn + 1.0) * 0.5 * l.viewport.width;
+  const double by = vpTop + (1.0 - yn) * 0.5 * l.viewport.height;
+  cx = kRectLeft + bx * l.cssWidth / l.bufferWidth;
+  cy = kRectTop + by * l.cssHeight / l.bufferHeight;
+}
+
+static std::vector<ARDisplayLayout> roundTripLayouts() {
+  return {layoutFor(640, 480, 412.0, 915.0, 1.0, ARFit::Cover),
+          layoutFor(640, 480, 915.0, 412.0, 1.0, ARFit::Cover),
+          layoutFor(480, 640, 360.0, 607.0, 3.0, ARFit::Cover),
+          layoutFor(640, 480, 1280.0, 480.0, 1.0, ARFit::Contain),
+          layoutFor(480, 640, 360.0, 607.0, 1.0, ARFit::Contain)};
+}
+
+static void display_round_trip() {
+  // Projected for the display and tapped there, a point comes back to the tracking-frame pixel
+  // the tracker's own projection gives: the 3D stays on the marker and taps map right.
+  double P[16];
+  pinholeProjection(P);
+  const double points[3][3] = {{0, 0, -500}, {80, -40, -400}, {-120, 90, -700}};
+  int compared = 0;
+  for (const ARDisplayLayout &l : roundTripLayouts()) {
+    CHECK(l.valid);
+    double Pd[16];
+    adjustProjection(P, l, Pd);
+    for (const auto &X : points) {
+      double u, v, xn, yn, cx, cy;
+      projectToPixel(P, X, 640.0, 480.0, u, v);
+      projectNdc(Pd, X, xn, yn);
+      if (std::fabs(xn) > 1.0 || std::fabs(yn) > 1.0) continue; // cropped away on this screen
+      ndcToClient(l, xn, yn, cx, cy);
+      float tx = -1.0f, ty = -1.0f;
+      CHECK(clientToTrackingFrame(cx, cy, kRectLeft, kRectTop, l, false, tx, ty));
+      CHECK(std::fabs(tx - u) < 1e-3 && std::fabs(ty - v) < 1e-3);
+      ++compared;
+    }
+  }
+  CHECK(compared >= 10); // the check above actually ran on most points
+}
+
+static void display_projection_contain_unrotated_is_identity() {
+  double P[16], out[16];
+  pinholeProjection(P);
+  adjustProjection(P, layoutFor(640, 480, 640.0, 480.0, 1.0, ARFit::Contain), out);
+  for (int i = 0; i < 16; ++i) CHECK(out[i] == P[i]);
+}
+
+static void display_tap_centre() {
+  // The viewport's centre (the canvas's centre, up to half a pixel when a letterbox splits an
+  // odd number of pixels) is the tracking frame's centre.
+  for (const ARDisplayLayout &l : roundTripLayouts()) {
+    float x = -1.0f, y = -1.0f;
+    double cx, cy;
+    ndcToClient(l, 0.0, 0.0, cx, cy);
+    CHECK(clientToTrackingFrame(cx, cy, kRectLeft, kRectTop, l, false, x, y));
+    CHECK(std::fabs(x - 320.0f) < 1e-3f && std::fabs(y - 240.0f) < 1e-3f);
+  }
+}
+
+static void display_tap_contain_bar() {
+  // 1280x480 showing a 640x480 frame: the image spans client x 330..970 (origin at x = 10).
+  const ARDisplayLayout l = layoutFor(640, 480, 1280.0, 480.0, 1.0, ARFit::Contain);
+  float x = -1.0f, y = -1.0f;
+  CHECK(!clientToTrackingFrame(kRectLeft + 100.0, kRectTop + 240.0, kRectLeft, kRectTop, l, false,
+                               x, y)); // left bar
+  CHECK(x == -1.0f && y == -1.0f);     // untouched
+  CHECK(clientToTrackingFrame(kRectLeft + 100.0, kRectTop + 240.0, kRectLeft, kRectTop, l, true,
+                              x, y)); // clamped to the image's left edge
+  CHECK(std::fabs(x) < 1e-3f && std::fabs(y - 240.0f) < 1e-3f);
+  CHECK(!clientToTrackingFrame(kRectLeft + 960.0, kRectTop + 240.0, kRectLeft, kRectTop, l, false,
+                               x, y)); // the viewport's right edge is outside
+  CHECK(clientToTrackingFrame(kRectLeft + 320.0, kRectTop, kRectLeft, kRectTop, l, false, x, y));
+  CHECK(std::fabs(x) < 1e-3f && std::fabs(y) < 1e-3f); // the image's top-left corner
+}
+
+static void display_tap_off_canvas() {
+  const ARDisplayLayout l = layoutFor(640, 480, 412.0, 915.0, 1.0, ARFit::Cover);
+  float x = -1.0f, y = -1.0f;
+  CHECK(!clientToTrackingFrame(kRectLeft - 5.0, kRectTop + 400.0, kRectLeft, kRectTop, l, false,
+                               x, y));
+  CHECK(clientToTrackingFrame(kRectLeft - 5.0, kRectTop + 400.0, kRectLeft, kRectTop, l, true, x,
+                              y));
+  CHECK(x >= 0.0f && x <= 640.0f && y >= 0.0f && y <= 480.0f);
+  ARDisplayLayout invalid;
+  CHECK(!clientToTrackingFrame(100.0, 100.0, 0.0, 0.0, invalid, true, x, y));
+}
+
 // --- ARMeshAnchors: mesh ids bound to markers (the backend-neutral mesh API, #13) ---
 
 // A pose source for ARMeshAnchors::update(): one marker, counting the reads.
@@ -603,6 +727,12 @@ static const TestCase kTests[] = {
     {"display_cover_crops_16_9_video", display_cover_crops_16_9_video},
     {"display_invalid_without_size", display_invalid_without_size},
     {"display_video_not_started", display_video_not_started},
+    {"display_round_trip", display_round_trip},
+    {"display_projection_contain_unrotated_is_identity",
+     display_projection_contain_unrotated_is_identity},
+    {"display_tap_centre", display_tap_centre},
+    {"display_tap_contain_bar", display_tap_contain_bar},
+    {"display_tap_off_canvas", display_tap_off_canvas},
     {"mesh_unbound_world_is_local", mesh_unbound_world_is_local},
     {"mesh_bound_identity_pose_centres", mesh_bound_identity_pose_centres},
     {"mesh_anchor_then_local", mesh_anchor_then_local},

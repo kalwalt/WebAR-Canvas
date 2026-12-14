@@ -130,4 +130,54 @@ inline ARDisplayLayout computeDisplayLayout(const ARDisplayInput &in) {
   return l;
 }
 
+/**
+ * The projection for the display: out = diag(clipScaleX, clipScaleY, 1, 1) * R * in, column-major,
+ * where R turns clip space with the frame (one quarter turn: (x, y) -> (y, -x)). in is the
+ * tracker's projection for the tracking frame; it is not modified.
+ */
+inline void adjustProjection(const double in[16], const ARDisplayLayout &layout, double out[16]) {
+  for (int c = 0; c < 4; ++c) {
+    const double x = in[c * 4 + 0], y = in[c * 4 + 1];
+    const bool turned = layout.quarterTurns == 1;
+    out[c * 4 + 0] = layout.clipScaleX * (turned ? y : x);
+    out[c * 4 + 1] = layout.clipScaleY * (turned ? -x : y);
+    out[c * 4 + 2] = in[c * 4 + 2];
+    out[c * 4 + 3] = in[c * 4 + 3];
+  }
+}
+
+/**
+ * A CSS client point to tracking-frame pixels (0..trackWidth, 0..trackHeight). rectLeft and
+ * rectTop are the canvas's client origin; its size is layout.cssWidth x cssHeight. False, with x
+ * and y untouched, for a point off the canvas or (contain) off the viewport, unless clamped,
+ * which maps it to the frame's nearest edge. Always false for an invalid layout.
+ */
+inline bool clientToTrackingFrame(double clientX, double clientY, double rectLeft, double rectTop,
+                                  const ARDisplayLayout &layout, bool clamped, float &x, float &y) {
+  const ARViewport &vp = layout.viewport;
+  if (!layout.valid || vp.width <= 0 || vp.height <= 0) return false;
+  const double localX = clientX - rectLeft, localY = clientY - rectTop;
+  // Buffer pixels, then pixels from the viewport's top-left corner.
+  const double vpTop = layout.bufferHeight - vp.y - vp.height;
+  double px = localX * layout.bufferWidth / layout.cssWidth - vp.x;
+  double py = localY * layout.bufferHeight / layout.cssHeight - vpTop;
+  const bool inside = localX >= 0.0 && localY >= 0.0 && localX < layout.cssWidth &&
+                      localY < layout.cssHeight && px >= 0.0 && py >= 0.0 && px < vp.width &&
+                      py < vp.height;
+  if (!inside && !clamped) return false;
+  if (clamped) {
+    px = std::fmin(std::fmax(px, 0.0), static_cast<double>(vp.width));
+    py = std::fmin(std::fmax(py, 0.0), static_cast<double>(vp.height));
+  }
+  // Viewport NDC, then the tracking frame's NDC (undo the crop, then the quarter turn).
+  const double xn = (2.0 * px / vp.width - 1.0) / layout.clipScaleX;
+  const double yn = (1.0 - 2.0 * py / vp.height) / layout.clipScaleY;
+  const bool turned = layout.quarterTurns == 1;
+  const double tx = turned ? -yn : xn;
+  const double ty = turned ? xn : yn;
+  x = static_cast<float>((tx + 1.0) * 0.5 * layout.trackWidth);
+  y = static_cast<float>((1.0 - ty) * 0.5 * layout.trackHeight);
+  return true;
+}
+
 #endif // AR_DISPLAY_H
