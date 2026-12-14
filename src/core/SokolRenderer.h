@@ -23,7 +23,9 @@ public:
   SokolRenderer(const SokolRenderer &) = delete;
   SokolRenderer &operator=(const SokolRenderer &) = delete;
 
-  bool init(const char *canvasSelector, int width, int height) override;
+  bool init(const char *canvasSelector, int bufferWidth, int bufferHeight, int videoWidth,
+            int videoHeight) override;
+  void setDisplay(const ARDisplayLayout &layout) override;
   void setProjection(const double projection[16], double nearPlane, double farPlane) override;
   void updateVideoTexture() override;
   void render() override;
@@ -34,7 +36,7 @@ public:
   void removeMesh(int id) override;
 
 private:
-  bool createVideoBackground();
+  bool createVideoBackground(int videoWidth, int videoHeight);
   bool createMeshPipeline();
 
   struct Mesh {
@@ -49,8 +51,10 @@ private:
   Mesh *findMesh(int id);
 
   bool ready = false; // sg_setup() done
-  int width = 0;
+  int width = 0;  // the drawing buffer
   int height = 0;
+  ARViewport viewport;
+  float uvTransform[4] = {1.0f, 1.0f, 0.0f, 0.0f}; // video UV scale.xy, offset.zw (ARDisplay.h)
   float projection[16] = {}; // column-major, from ARNFTTracker::getCameraLens()
 
   // Video background

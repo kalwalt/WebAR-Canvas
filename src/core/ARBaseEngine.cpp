@@ -105,8 +105,18 @@ bool ARBaseEngine::init(const ARAppConfig &config) {
 
   // --- STEP 1: The rendering backend (WebGL 2 context, scene, video background) ---
   renderer = createRenderer();
-  if (!renderer || !getRenderer().init(config.canvasSelector.c_str(), width, height)) {
+  if (!renderer || !getRenderer().init(config.canvasSelector.c_str(), width, height, width, height)) {
     return false;
+  }
+  {
+    // The whole tracking frame in a buffer of its size: the display as before #30.
+    ARDisplayInput display;
+    display.trackWidth = width;
+    display.trackHeight = height;
+    display.cssWidth = width;
+    display.cssHeight = height;
+    display.fit = ARFit::Contain;
+    getRenderer().setDisplay(computeDisplayLayout(display));
   }
 
   // --- STEP 2: Initialize NFT Subsystem (Setup & setCamera) ---

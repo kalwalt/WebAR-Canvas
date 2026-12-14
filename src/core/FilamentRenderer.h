@@ -38,7 +38,9 @@ public:
   FilamentRenderer(const FilamentRenderer &) = delete;
   FilamentRenderer &operator=(const FilamentRenderer &) = delete;
 
-  bool init(const char *canvasSelector, int width, int height) override;
+  bool init(const char *canvasSelector, int bufferWidth, int bufferHeight, int videoWidth,
+            int videoHeight) override;
+  void setDisplay(const ARDisplayLayout &layout) override;
   void setProjection(const double projection[16], double nearPlane, double farPlane) override;
   void updateVideoTexture() override;
   void render() override;

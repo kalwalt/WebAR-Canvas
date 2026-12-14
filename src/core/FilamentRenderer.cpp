@@ -80,7 +80,8 @@ FilamentRenderer::~FilamentRenderer() {
   delete platform;
 }
 
-bool FilamentRenderer::init(const char *canvasSelector, int width, int height) {
+bool FilamentRenderer::init(const char *canvasSelector, int width, int height, int videoWidth,
+                            int videoHeight) {
   // --- Manual configuration of the WebGL context ---
   EmscriptenWebGLContextAttributes attr;
   emscripten_webgl_init_context_attributes(&attr);
@@ -146,8 +147,19 @@ bool FilamentRenderer::init(const char *canvasSelector, int width, int height) {
   clearOptions.clear = true;
   renderer->setClearOptions(clearOptions);
 
-  createVideoBackground(width, height);
+  createVideoBackground(videoWidth, videoHeight);
   return true;
+}
+
+void FilamentRenderer::setDisplay(const ARDisplayLayout &layout) {
+  // The canvas element already has the buffer's size; the WebGL default framebuffer follows it.
+  const ARViewport &vp = layout.viewport;
+  view->setViewport({vp.x, vp.y, static_cast<uint32_t>(vp.width), static_cast<uint32_t>(vp.height)});
+  if (videoMaterialInst) {
+    videoMaterialInst->setParameter(
+        "uvTransform", math::float4{layout.uvScale[0], layout.uvScale[1], layout.uvOffset[0],
+                                    layout.uvOffset[1]});
+  }
 }
 
 void FilamentRenderer::setProjection(const double projection[16], double nearPlane,
@@ -189,6 +201,7 @@ void FilamentRenderer::createVideoBackground(int width, int height) {
                      .build(*engine);
 
   videoMaterialInst->setParameter("videoTexture", videoTexture, TextureSampler());
+  videoMaterialInst->setParameter("uvTransform", math::float4{1.0f, 1.0f, 0.0f, 0.0f});
 
   // The video background: a full-screen quad in device space
   struct Vertex {
