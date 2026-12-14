@@ -153,6 +153,9 @@ bool FilamentRenderer::init(const char *canvasSelector, int width, int height, i
 
 void FilamentRenderer::setDisplay(const ARDisplayLayout &layout) {
   // The canvas element already has the buffer's size; the WebGL default framebuffer follows it.
+  // The contain fit's bars are black because the context has preserveDrawingBuffer = false (the
+  // browser clears the buffer every frame), not because Filament clears outside its viewport:
+  // with preserveDrawingBuffer = true, a viewport change without a resize could leave stale bars.
   const ARViewport &vp = layout.viewport;
   view->setViewport({vp.x, vp.y, static_cast<uint32_t>(vp.width), static_cast<uint32_t>(vp.height)});
   if (videoMaterialInst) {

@@ -124,6 +124,25 @@ EM_JS(int, webar_display_state, (const char *selector, double *out), {
   return 1;
 });
 
+// A canvas with no CSS size takes its box from its own width/height attributes, which the engine
+// sets from that box times devicePixelRatio: it would grow (or shrink) every tick. Such a canvas
+// gets its CSS size pinned to the box it has now; a canvas sized by CSS is left alone.
+EM_JS(void, webar_pin_canvas_css_size, (const char *selector), {
+  var canvas = document.querySelector(UTF8ToString(selector));
+  if (!canvas) return;
+  var before = canvas.getBoundingClientRect();
+  var w = canvas.width, h = canvas.height;
+  canvas.width = w + 1;
+  canvas.height = h + 1;
+  var after = canvas.getBoundingClientRect();
+  canvas.width = w;
+  canvas.height = h;
+  if (after.width !== before.width || after.height !== before.height) {
+    canvas.style.width = before.width + 'px';
+    canvas.style.height = before.height + 'px';
+  }
+});
+
 ARBaseEngine::ARBaseEngine() = default;
 
 ARBaseEngine::~ARBaseEngine() {
@@ -142,6 +161,7 @@ bool ARBaseEngine::init(const ARAppConfig &config) {
   // The display (#30): the first layout from the canvas as laid out now; the tracking frame in
   // a buffer of its size if the canvas has no size yet. pollDisplay() follows it every tick.
   canvasSelector = config.canvasSelector;
+  webar_pin_canvas_css_size(canvasSelector.c_str());
   displayInput = ARDisplayInput();
   displayInput.trackWidth = width;
   displayInput.trackHeight = height;
