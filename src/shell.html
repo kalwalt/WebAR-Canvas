@@ -2,6 +2,8 @@
 <html lang="it">
 <head>
     <meta charset="utf-8">
+    <!-- Lay the page out at the device's width, so the canvas fills a phone's screen (#30) -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>WebAR-Canvas | Filament NFT</title>
     <style>
         html, body {
@@ -15,13 +17,16 @@
             justify-content: center;
             align-items: center;
         }
-        /* The canvas preserves its aspect ratio and fits completely inside the window */
+        /* The canvas fills the window (#30). The engine sizes its drawing buffer from this box and
+           devicePixelRatio and frames the camera image itself (cover, or contain with ?fit=contain).
+           100dvh follows Android's URL bar; 100vh is the fallback where dvh is not supported. */
         #canvas {
             width: 100vw;
             height: 100vh;
-            object-fit: contain;
+            height: 100dvh;
             display: block;
             outline: none;
+            touch-action: none;
         }
         /* Offscreen video element: kept in layout for continuous WebGL frame decoding */
         #ar-video {
@@ -37,7 +42,7 @@
     </style>
 </head>
 <body>
-    <canvas id="canvas" width="640" height="480" oncontextmenu="event.preventDefault()"></canvas>
+    <canvas id="canvas" oncontextmenu="event.preventDefault()"></canvas>
     
     <video id="ar-video" autoplay playsinline muted></video>
 
@@ -85,6 +90,11 @@
         // (issue #16), for A/B checks without rebuilding.
         if (new URLSearchParams(location.search).get('kpmWorker') === '0') {
             Module.webarConfig = Object.assign(Module.webarConfig || {}, { kpmWorker: false });
+        }
+        // ?fit=contain shows the whole camera image with bars instead of filling the screen (#30).
+        var fitParam = new URLSearchParams(location.search).get('fit');
+        if (fitParam) {
+            Module.webarConfig = Object.assign(Module.webarConfig || {}, { fit: fitParam });
         }
 
         // Global error handler

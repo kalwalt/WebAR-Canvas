@@ -2,13 +2,19 @@
 #include "WebARCanvasVersion.h"
 #include "nft/ARNFTTracker.h"
 #include <emscripten.h>
+#include <emscripten/html5.h>
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdio>
 #include <string>
 
-// Helper JavaScript to capture CPU frame from <video> element into WASM memory
+// Captures the <video> frame into WASM memory as the tracking frame (width x height, fixed).
+// The video may differ (#30): its effective frame is the largest centred rectangle of the
+// tracking aspect, turned back by a quarter turn when the video is portrait and the tracking
+// frame landscape (an Android phone held upright delivers 480x640). The same rule as
+// effectiveFrame() in core/ARDisplay.h: keep the two in step. Read from the video's own size
+// here, so no frame is captured with a turn that disagrees with its shape.
 EM_JS(int, capture_video_frame, (uint8_t *dest, int width, int height), {
   const video = document.getElementById('ar-video');
   if (!video || video.readyState < video.HAVE_CURRENT_DATA) {
@@ -25,7 +31,21 @@ EM_JS(int, capture_video_frame, (uint8_t *dest, int width, int height), {
   var ctx = Module._captureCtx;
   var profile = Module.webarProfile && Module.webarProfile.enabled;
   var t0 = profile ? performance.now() : 0;
-  ctx.drawImage(video, 0, 0, width, height);
+  var vw = video.videoWidth || width, vh = video.videoHeight || height;
+  var turned = vh > vw && width >= height;
+  var aspect = turned ? height / width : width / height;
+  var fw = vw, fh = vw / aspect;
+  if (vw / vh > aspect) { fh = vh; fw = vh * aspect; }
+  var fx = (vw - fw) * 0.5, fy = (vh - fh) * 0.5;
+  if (turned) {
+    // Tracking pixel (u, v) = (v'', H - u'') for displayed pixel (u'', v''): the inverse of the
+    // clockwise quarter turn in adjustProjection().
+    ctx.setTransform(0, -1, 1, 0, 0, height);
+    ctx.drawImage(video, fx, fy, fw, fh, 0, 0, height, width);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  } else {
+    ctx.drawImage(video, fx, fy, fw, fh, 0, 0, width, height);
+  }
   var t1 = profile ? performance.now() : 0;
   var imgData = ctx.getImageData(0, 0, width, height);
   var t2 = profile ? performance.now() : 0;
@@ -89,6 +109,21 @@ EM_JS(void, webar_profile_record,
   p.capture = null;
 });
 
+// The display state for ARDisplay.h (#30): the canvas's CSS size, devicePixelRatio and the
+// video's size (0 x 0 before its first frame) into out[0..4]. 0 if the canvas is missing.
+EM_JS(int, webar_display_state, (const char *selector, double *out), {
+  var canvas = document.querySelector(UTF8ToString(selector));
+  if (!canvas) return 0;
+  var rect = canvas.getBoundingClientRect();
+  var video = document.getElementById('ar-video');
+  HEAPF64[(out >> 3) + 0] = rect.width;
+  HEAPF64[(out >> 3) + 1] = rect.height;
+  HEAPF64[(out >> 3) + 2] = window.devicePixelRatio || 1;
+  HEAPF64[(out >> 3) + 3] = video ? video.videoWidth : 0;
+  HEAPF64[(out >> 3) + 4] = video ? video.videoHeight : 0;
+  return 1;
+});
+
 ARBaseEngine::ARBaseEngine() = default;
 
 ARBaseEngine::~ARBaseEngine() {
@@ -104,20 +139,31 @@ bool ARBaseEngine::init(const ARAppConfig &config) {
   const int height = config.videoHeight;
 
   // --- STEP 1: The rendering backend (WebGL 2 context, scene, video background) ---
+  // The display (#30): the first layout from the canvas as laid out now; the tracking frame in
+  // a buffer of its size if the canvas has no size yet. pollDisplay() follows it every tick.
+  canvasSelector = config.canvasSelector;
+  displayInput = ARDisplayInput();
+  displayInput.trackWidth = width;
+  displayInput.trackHeight = height;
+  displayInput.fit = config.fit;
+  displayInput.maxBufferPixels = config.maxBufferPixels;
+  ARDisplayInput first = displayInput;
+  ARDisplayLayout layout;
+  if (pollDisplay(first)) layout = computeDisplayLayout(first);
+  if (layout.valid) {
+    displayInput = first;
+  } else {
+    ARDisplayInput fallback = displayInput;
+    fallback.cssWidth = width;
+    fallback.cssHeight = height;
+    layout = computeDisplayLayout(fallback);
+  }
   renderer = createRenderer();
-  if (!renderer || !getRenderer().init(config.canvasSelector.c_str(), width, height, width, height)) {
+  if (!renderer || !getRenderer().init(canvasSelector.c_str(), layout.bufferWidth,
+                                       layout.bufferHeight, width, height)) {
     return false;
   }
-  {
-    // The whole tracking frame in a buffer of its size: the display as before #30.
-    ARDisplayInput display;
-    display.trackWidth = width;
-    display.trackHeight = height;
-    display.cssWidth = width;
-    display.cssHeight = height;
-    display.fit = ARFit::Contain;
-    getRenderer().setDisplay(computeDisplayLayout(display));
-  }
+  applyDisplayLayout(layout);
 
   // --- STEP 2: Initialize NFT Subsystem (Setup & setCamera) ---
   printf("Initializing ARNFTTracker...\n");
@@ -168,7 +214,11 @@ bool ARBaseEngine::init(const ARAppConfig &config) {
            projectionMatrix[2 * 4 + r],
            projectionMatrix[3 * 4 + r]);
   }
-  getRenderer().setProjection(lens, nftTracker->getNearPlane(), nftTracker->getFarPlane());
+  for (int i = 0; i < 16; ++i) trackerProjection[i] = lens[i];
+  nearPlane = nftTracker->getNearPlane();
+  farPlane = nftTracker->getFarPlane();
+  projectionKnown = true;
+  applyDisplayLayout(displayLayout); // the display projection, now that the lens is known
 
   // 4. App hook
   setup();
@@ -220,6 +270,7 @@ bool ARBaseEngine::getMarkerPose(int markerIndex, float out[16]) const {
 
 void ARBaseEngine::tick(void *arg) {
   auto *app = static_cast<ARBaseEngine *>(arg);
+  app->applyDisplayState(); // the screen, the URL bar or the camera's frame may have changed
   if (webar_profile_enabled()) {
     app->profiledTick();
     return;
@@ -278,6 +329,60 @@ float ARBaseEngine::nextDeltaTime() {
   const double seconds = computeDeltaSeconds(lastTickMs, now);
   lastTickMs = now;
   return static_cast<float>(seconds);
+}
+
+bool ARBaseEngine::pollDisplay(ARDisplayInput &input) const {
+  double state[5];
+  if (!webar_display_state(canvasSelector.c_str(), state)) return false;
+  input.cssWidth = state[0];
+  input.cssHeight = state[1];
+  input.devicePixelRatio = state[2];
+  input.videoWidth = static_cast<int>(state[3]);
+  input.videoHeight = static_cast<int>(state[4]);
+  return true;
+}
+
+void ARBaseEngine::applyDisplayState() {
+  if (!renderer) return;
+  ARDisplayInput input = displayInput;
+  if (!pollDisplay(input)) return;
+  if (input.cssWidth == displayInput.cssWidth && input.cssHeight == displayInput.cssHeight &&
+      input.devicePixelRatio == displayInput.devicePixelRatio &&
+      input.videoWidth == displayInput.videoWidth &&
+      input.videoHeight == displayInput.videoHeight) {
+    return; // nothing changed
+  }
+  const ARDisplayLayout layout = computeDisplayLayout(input);
+  if (!layout.valid) return; // e.g. no size while hidden: keep the current layout
+  displayInput = input;
+  applyDisplayLayout(layout);
+}
+
+void ARBaseEngine::applyDisplayLayout(const ARDisplayLayout &layout) {
+  if (layout.bufferWidth != displayLayout.bufferWidth ||
+      layout.bufferHeight != displayLayout.bufferHeight) {
+    // Resizing clears the canvas; this tick's render follows.
+    emscripten_set_canvas_element_size(canvasSelector.c_str(), layout.bufferWidth,
+                                       layout.bufferHeight);
+  }
+  const bool changed = !displayLayout.valid || layout.bufferWidth != displayLayout.bufferWidth ||
+                       layout.bufferHeight != displayLayout.bufferHeight ||
+                       layout.videoWidth != displayLayout.videoWidth ||
+                       layout.videoHeight != displayLayout.videoHeight ||
+                       layout.viewport.width != displayLayout.viewport.width ||
+                       layout.viewport.height != displayLayout.viewport.height;
+  displayLayout = layout;
+  getRenderer().setDisplay(layout);
+  if (projectionKnown) {
+    double projection[16];
+    adjustProjection(trackerProjection, layout, projection);
+    getRenderer().setProjection(projection, nearPlane, farPlane);
+  }
+  if (changed) {
+    printf("display: buffer %dx%d, video %dx%d, turns %d, %s\n", layout.bufferWidth,
+           layout.bufferHeight, layout.videoWidth, layout.videoHeight, layout.quarterTurns,
+           displayInput.fit == ARFit::Cover ? "cover" : "contain");
+  }
 }
 
 void ARBaseEngine::run() {
