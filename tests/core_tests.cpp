@@ -5,6 +5,7 @@
 
 #include "core/ARAnchor.h"
 #include "core/ARAppConfig.h"
+#include "core/ARDisplay.h"
 #include "core/AREvents.h"
 #include "core/ARInput.h"
 #include "core/ARMeshAnchors.h"
@@ -219,6 +220,125 @@ static void client_to_canvas_clamped_on_bars() {
   CHECK(clientToCanvasClamped(640.0, 240.0, 0.0, 0.0, 1280.0, 480.0, 640, 480, x, y));
   CHECK(near(x, 320.0f) && near(y, 240.0f)); // inside: same as clientToCanvas
   CHECK(!clientToCanvasClamped(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 640, 480, x, y)); // no size yet
+}
+
+// --- ARDisplay: the full-screen display layout (#30) ---
+
+static bool sameRect(const ARRect &r, double x, double y, double w, double h) {
+  return std::fabs(r.x - x) < 1e-9 && std::fabs(r.y - y) < 1e-9 && std::fabs(r.w - w) < 1e-9 &&
+         std::fabs(r.h - h) < 1e-9;
+}
+
+static bool sameViewport(const ARViewport &v, int x, int y, int w, int h) {
+  return v.x == x && v.y == y && v.width == w && v.height == h;
+}
+
+static ARDisplayLayout layoutFor(int videoW, int videoH, double cssW, double cssH, double dpr,
+                                 ARFit fit) {
+  ARDisplayInput in;
+  in.videoWidth = videoW;
+  in.videoHeight = videoH;
+  in.cssWidth = cssW;
+  in.cssHeight = cssH;
+  in.devicePixelRatio = dpr;
+  in.fit = fit;
+  return computeDisplayLayout(in);
+}
+
+static void display_effective_frame_landscape() {
+  int turns = -1;
+  CHECK(sameRect(effectiveFrame(640, 480, 640, 480, turns), 0, 0, 640, 480));
+  CHECK(turns == 0);
+}
+
+static void display_effective_frame_portrait() {
+  int turns = -1;
+  CHECK(sameRect(effectiveFrame(480, 640, 640, 480, turns), 0, 0, 480, 640));
+  CHECK(turns == 1);
+}
+
+static void display_effective_frame_crops_16_9() {
+  int turns = -1;
+  CHECK(sameRect(effectiveFrame(1280, 720, 640, 480, turns), 160, 0, 960, 720));
+  CHECK(turns == 0);
+  CHECK(sameRect(effectiveFrame(720, 1280, 640, 480, turns), 0, 160, 720, 960));
+  CHECK(turns == 1);
+}
+
+static void display_buffer_uncapped() {
+  int w = 0, h = 0;
+  displayBufferSize(360.0, 607.0, 3.0, 2073600, w, h);
+  CHECK(w == 1080 && h == 1821);
+}
+
+static void display_buffer_capped_fractional_dpr() {
+  // 412x915 at dpr 2.625 would be 1082x2402 (2.6 MP), over the cap.
+  int w = 0, h = 0;
+  displayBufferSize(412.0, 915.0, 2.625, 2073600, w, h);
+  const long long pixels = static_cast<long long>(w) * h;
+  CHECK(pixels <= 2073600 && pixels > 2000000);
+  CHECK(std::fabs(static_cast<double>(w) / h - 412.0 / 915.0) < 0.002);
+}
+
+static void display_buffer_capped_desktop() {
+  int w = 0, h = 0;
+  displayBufferSize(1920.0, 1080.0, 2.0, 2073600, w, h);
+  CHECK(w == 1920 && h == 1080);
+}
+
+static void display_buffer_minimum() {
+  int w = 0, h = 0;
+  displayBufferSize(0.2, 0.2, 1.0, 2073600, w, h);
+  CHECK(w == 1 && h == 1);
+}
+
+static void display_cover_portrait_phone() {
+  const ARDisplayLayout l = layoutFor(640, 480, 412.0, 915.0, 1.0, ARFit::Cover);
+  CHECK(l.valid);
+  CHECK(l.bufferWidth == 412 && l.bufferHeight == 915);
+  CHECK(sameViewport(l.viewport, 0, 0, 412, 915));
+  const double visible = (412.0 / 915.0) / (640.0 / 480.0); // ~0.3377 of the frame's width
+  CHECK(std::fabs(l.uvScale[0] - visible) < 1e-4);
+  CHECK(std::fabs(l.uvScale[1] - 1.0) < 1e-6);
+  CHECK(std::fabs(l.clipScaleX - 1.0 / visible) < 1e-3);
+  CHECK(std::fabs(l.clipScaleY - 1.0) < 1e-9);
+  CHECK(std::fabs(l.uvOffset[0]) < 1e-6 && std::fabs(l.uvOffset[1]) < 1e-6);
+}
+
+static void display_cover_rotated_portrait() {
+  const ARDisplayLayout l = layoutFor(480, 640, 360.0, 607.0, 3.0, ARFit::Cover);
+  CHECK(l.valid && l.quarterTurns == 1);
+  CHECK(l.bufferWidth == 1080 && l.bufferHeight == 1821);
+  CHECK(std::fabs(l.uvScale[0] - (1080.0 / 1821.0) / (480.0 / 640.0)) < 1e-4); // ~0.7908
+  CHECK(std::fabs(l.uvScale[1] - 1.0) < 1e-6);
+}
+
+static void display_contain_letterbox() {
+  const ARDisplayLayout l = layoutFor(640, 480, 1280.0, 480.0, 1.0, ARFit::Contain);
+  CHECK(l.valid);
+  CHECK(sameViewport(l.viewport, 320, 0, 640, 480));
+  CHECK(l.uvScale[0] == 1.0f && l.uvScale[1] == 1.0f);
+  CHECK(l.clipScaleX == 1.0 && l.clipScaleY == 1.0);
+}
+
+static void display_cover_crops_16_9_video() {
+  // A 1280x720 camera: the effective 4:3 frame is its centre 960x720, shown whole in 4:3.
+  const ARDisplayLayout l = layoutFor(1280, 720, 640.0, 480.0, 1.0, ARFit::Cover);
+  CHECK(l.valid && sameRect(l.frame, 160, 0, 960, 720));
+  CHECK(std::fabs(l.uvScale[0] - 0.75) < 1e-6 && std::fabs(l.uvScale[1] - 1.0) < 1e-6);
+  CHECK(std::fabs(l.uvOffset[0]) < 1e-6);
+}
+
+static void display_invalid_without_size() {
+  CHECK(!layoutFor(640, 480, 0.0, 0.0, 1.0, ARFit::Cover).valid);
+  CHECK(!layoutFor(640, 480, 412.0, 915.0, 0.0, ARFit::Cover).valid);
+}
+
+static void display_video_not_started() {
+  const ARDisplayLayout l = layoutFor(0, 0, 412.0, 915.0, 1.0, ARFit::Cover);
+  CHECK(l.valid && l.quarterTurns == 0);
+  CHECK(sameRect(l.frame, 0, 0, 640, 480));
+  CHECK(l.videoWidth == 640 && l.videoHeight == 480);
 }
 
 // --- ARMeshAnchors: mesh ids bound to markers (the backend-neutral mesh API, #13) ---
@@ -470,6 +590,19 @@ static const TestCase kTests[] = {
     {"client_to_canvas_with_offset", client_to_canvas_with_offset},
     {"client_to_canvas_css_scale", client_to_canvas_css_scale},
     {"client_to_canvas_clamped_on_bars", client_to_canvas_clamped_on_bars},
+    {"display_effective_frame_landscape", display_effective_frame_landscape},
+    {"display_effective_frame_portrait", display_effective_frame_portrait},
+    {"display_effective_frame_crops_16_9", display_effective_frame_crops_16_9},
+    {"display_buffer_uncapped", display_buffer_uncapped},
+    {"display_buffer_capped_fractional_dpr", display_buffer_capped_fractional_dpr},
+    {"display_buffer_capped_desktop", display_buffer_capped_desktop},
+    {"display_buffer_minimum", display_buffer_minimum},
+    {"display_cover_portrait_phone", display_cover_portrait_phone},
+    {"display_cover_rotated_portrait", display_cover_rotated_portrait},
+    {"display_contain_letterbox", display_contain_letterbox},
+    {"display_cover_crops_16_9_video", display_cover_crops_16_9_video},
+    {"display_invalid_without_size", display_invalid_without_size},
+    {"display_video_not_started", display_video_not_started},
     {"mesh_unbound_world_is_local", mesh_unbound_world_is_local},
     {"mesh_bound_identity_pose_centres", mesh_bound_identity_pose_centres},
     {"mesh_anchor_then_local", mesh_anchor_then_local},
