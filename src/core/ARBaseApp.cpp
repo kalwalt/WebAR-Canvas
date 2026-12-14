@@ -44,6 +44,15 @@ EM_JS(int, webar_config_int, (const char *key, int fallback), {
       ? value : fallback;
 });
 
+// An integer field in [1, 67108864] (e.g. a pixel count), or fallback otherwise.
+EM_JS(double, webar_config_number, (const char *key, double fallback), {
+  var config = Module.webarConfig;
+  if (!config || typeof config !== 'object') return fallback;
+  var value = config[UTF8ToString(key)];
+  return (typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 67108864)
+      ? value : fallback;
+});
+
 // A string field as a malloc'd UTF-8 copy, or null when it is missing or not a string.
 EM_JS(char *, webar_config_string, (const char *key), {
   var config = Module.webarConfig;
@@ -72,6 +81,15 @@ void ARBaseApp::applyPageConfig(ARAppConfig &config) {
   applyString("cameraParamPath", config.cameraParamPath);
   config.videoWidth = webar_config_int("videoWidth", config.videoWidth);
   config.videoHeight = webar_config_int("videoHeight", config.videoHeight);
+  if (char *fit = webar_config_string("fit")) {
+    if (!parseFitMode(fit, config.fit)) {
+      std::cerr << "Module.webarConfig.fit must be 'cover' or 'contain'; using "
+                << (config.fit == ARFit::Cover ? "cover" : "contain") << std::endl;
+    }
+    std::free(fit);
+  }
+  config.maxBufferPixels = static_cast<long long>(webar_config_number(
+      "maxBufferPixels", static_cast<double>(config.maxBufferPixels)));
   if (char *markers = webar_config_markers()) {
     config.markerPaths = parseMarkerList(markers);
     std::free(markers);

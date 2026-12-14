@@ -84,6 +84,17 @@ static void config_defaults() {
   CHECK(c.videoWidth == 640 && c.videoHeight == 480);
   CHECK(c.cameraParamPath == "/assets/camera_para.dat");
   CHECK(c.markerPaths.empty());
+  CHECK(c.fit == ARFit::Cover);
+  CHECK(c.maxBufferPixels == 2073600);
+}
+
+static void config_parse_fit() {
+  ARFit fit = ARFit::Cover;
+  CHECK(parseFitMode("contain", fit) && fit == ARFit::Contain);
+  CHECK(parseFitMode("cover", fit) && fit == ARFit::Cover);
+  fit = ARFit::Contain;
+  CHECK(!parseFitMode("fill", fit) && fit == ARFit::Contain); // unknown: untouched
+  CHECK(!parseFitMode("", fit) && fit == ARFit::Contain);
 }
 
 static void marker_list_splits_lines() {
@@ -697,6 +708,7 @@ static const TestCase kTests[] = {
     {"two_markers_same_frame", two_markers_same_frame},
     {"reset_forgets_state", reset_forgets_state},
     {"config_defaults", config_defaults},
+    {"config_parse_fit", config_parse_fit},
     {"marker_list_splits_lines", marker_list_splits_lines},
     {"marker_list_drops_empty_lines", marker_list_drops_empty_lines},
     {"delta_is_zero_on_first_tick", delta_is_zero_on_first_tick},

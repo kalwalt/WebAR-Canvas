@@ -55,7 +55,9 @@ public:
   int runApp(ARAppConfig config);
 
   // Overwrites the fields that Module.webarConfig sets: canvasSelector, cameraParamPath
-  // (strings), videoWidth, videoHeight (positive integers) and markers (array of strings).
+  // (strings), videoWidth, videoHeight (positive integers), markers (array of strings), fit
+  // ('cover' or 'contain'; anything else logs a warning and keeps the default) and
+  // maxBufferPixels (an integer up to 67108864).
   // Without Module.webarConfig nothing changes.
   static void applyPageConfig(ARAppConfig &config);
 

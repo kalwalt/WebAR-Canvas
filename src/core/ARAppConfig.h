@@ -1,6 +1,8 @@
 #ifndef AR_APP_CONFIG_H
 #define AR_APP_CONFIG_H
 
+#include "core/ARDisplay.h"
+
 #include <string>
 #include <vector>
 
@@ -15,7 +17,22 @@ struct ARAppConfig {
   int videoHeight = 480;
   std::string cameraParamPath = "/assets/camera_para.dat";
   std::vector<std::string> markerPaths;                  // NFT datasets, without extension
+  ARFit fit = ARFit::Cover;                              // cover fills the screen, contain letterboxes
+  long long maxBufferPixels = 2073600;                   // drawing-buffer cap (1920x1080 pixels)
 };
+
+/** "cover" or "contain" into fit; false, fit untouched, for anything else. */
+inline bool parseFitMode(const std::string &value, ARFit &fit) {
+  if (value == "cover") {
+    fit = ARFit::Cover;
+    return true;
+  }
+  if (value == "contain") {
+    fit = ARFit::Contain;
+    return true;
+  }
+  return false;
+}
 
 /** Splits newline-separated marker paths ("a\nb\n" -> {"a", "b"}), dropping empty lines. */
 inline std::vector<std::string> parseMarkerList(const std::string &lines) {
