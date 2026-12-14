@@ -8,6 +8,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Full-screen display** (#30): the camera image fills the screen at the device's resolution in
+  both orientations, and the 3D stays on the marker. The display is separated from tracking:
+  the tracker keeps its 640×480 frame and camera parameters, the drawing buffer follows the
+  canvas's CSS size × `devicePixelRatio` (capped at `maxBufferPixels`, default 1920×1080), and
+  the projection is cropped to match. `Module.webarConfig.fit`: `'cover'` (default) or
+  `'contain'` (the whole image with bars; `?fit=contain` in the demo page). Rotating the phone
+  does not reinitialise the tracker.
+
+### Fixed
+
+- **Portrait tracking on phones** (#30): Android delivers 480×640 camera frames when the phone
+  is upright; they were squashed into the 640×480 tracking frame. They are now turned back, and
+  cameras that are not 4:3 are centre-cropped instead of stretched.
+
+### Changed
+
+- **Input coordinates** (#30): the input hooks report tracking-frame pixels (0..640 × 0..480),
+  whatever the screen, the fit mode or the orientation. `clientToCanvas` and `core/ARInput.h`
+  are removed; `clientToTrackingFrame()` in `core/ARDisplay.h` replaces them.
+
 ## [0.3.0] - 2026-11-20
 
 ### Added

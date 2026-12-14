@@ -42,7 +42,7 @@ By running Google Filament and WebARKitLib side-by-side in native code, WebAR-Ca
   - **CPU Path**: Fast RGBA frame capture and persistent grayscale luminance conversion (`WebARKitVideoLuma`) for point matching and template tracking.
   - Where the browser supports `requestVideoFrameCallback`, both paths run once per new camera frame, not on every display frame.
 - **Precise Coordinate Alignment**: ARToolKit calibration intrinsics (`camera_para.dat`) compute an exact right-handed OpenGL frustum (`arglCameraFrustumRH`) hooked directly into Filament's `camera->setCustomProjection()`, aligned with marker poses converted via `arglCameraViewRH`.
-- **Responsive 1:1 Viewport**: Auto-resizing WebGL drawing buffer and CSS `object-fit: contain` preserve exact 4:3 camera proportions across any screen size.
+- **Full-screen display**: the camera image fills the screen at the device's resolution in both orientations (`fit: 'cover'`, the default), or fits inside it with bars (`fit: 'contain'`); the tracker keeps its own 640×480 frame, so the 3D stays on the marker.
 - **Cross-Platform Toolchain**: Containerized compilation using Docker (`build-docker.js`) for seamless builds on Windows, Linux, and macOS.
 
 ---
@@ -243,7 +243,7 @@ protected:
     void onMarkerFound(int markerIndex) override { /* a marker became tracked */ }
     void onMarkerLost(int markerIndex) override { /* a marker is no longer tracked */ }
 
-    // Input, in canvas pixels (e.g. 0..640 x 0..480); pointerId tells touches apart.
+    // Input, in tracking-frame pixels (0..640 x 0..480) on any screen; pointerId tells touches apart.
     void touchDown(float x, float y, int pointerId) override { setMeshVisible(cube, false); }
     void mouseDown(float x, float y, int button, int pointerId) override { }
 
