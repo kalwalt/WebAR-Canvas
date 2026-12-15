@@ -24,6 +24,9 @@ class KpmWorkerLink {
   static constexpr double kReadyTimeoutMs = 5000.0;  // from init (or the module loaded) to ready
   static constexpr double kLoadTimeoutMs = 15000.0;  // from init to ready while the worker's module loads
   static constexpr double kPassTimeoutMs = 2000.0;   // from match to result (a pass is ~45 ms on a desktop)
+  // The deadlines above count active time (#26): of each gap between two polls (frames), at most
+  // this much; a throttled page (1 Hz) spends 10 s per 2 s, a frozen one none.
+  static constexpr double kMaxFrameGapMs = 200.0;
 
   /**
    * @param transport the channel to the worker; owned. Null means no worker: fallback at once.
@@ -86,7 +89,7 @@ class KpmWorkerLink {
   int m_gen = 0;
   bool m_passRunning = false;
   double m_matchSentMs = 0.0;
-  double m_lastPollMs = 0.0;  // to tell a frozen page (no frames) from a silent worker
+  double m_lastPollMs = 0.0;  // to tell a frozen or throttled page (few frames) from a silent worker
   int m_initCount = 0;
   int m_markersPending = 0;    // markers messages of the current init not confirmed yet
   bool m_runtimeLoaded = false;

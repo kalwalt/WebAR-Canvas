@@ -58,14 +58,17 @@ void KpmWorkerLink::addMarkers(std::vector<KpmMarkerData> markers) {
 }
 
 void KpmWorkerLink::poll() {
-  // No poll for longer than a timeout means no frames ran: a hidden tab or a sleeping device.
-  // The worker's answer may be waiting in the event queue behind this frame, so the freeze does
-  // not count against the worker: its deadlines move by the gap.
+  // The deadlines count active time (#26). A long gap between polls means the page ran few or no
+  // frames: a hidden tab or a sleeping device (no frames), or a covered or minimised window
+  // (about 1 frame per second, while the page still reports itself visible). The worker's answer
+  // may be waiting in the event queue behind this frame, and the worker may be slowed with the
+  // page, so each gap counts against the worker only up to kMaxFrameGapMs: its deadlines move by
+  // the rest.
   const double t = now();
   const double gap = t - m_lastPollMs;
-  if (gap > kPassTimeoutMs) {
-    m_initSentMs += gap;
-    m_matchSentMs += gap;
+  if (gap > kMaxFrameGapMs) {
+    m_initSentMs += gap - kMaxFrameGapMs;
+    m_matchSentMs += gap - kMaxFrameGapMs;
   }
   m_lastPollMs = t;
 

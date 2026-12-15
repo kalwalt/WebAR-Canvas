@@ -294,6 +294,14 @@ static void runFrames(const NFTDetector &d, double ms) {
   }
 }
 
+/** Lets time pass as frames of a throttled page do (a covered or minimised window: about 1 Hz). */
+static void runThrottledFrames(const NFTDetector &d, double ms, double intervalMs) {
+  for (double t = 0.0; t < ms; t += intervalMs) {
+    gFakeNowMs += intervalMs;
+    d.idle();
+  }
+}
+
 static void worker_pass_start_result_collect() {
   LinkFixture f;
   WorkerKpmDetector d(f.link, nullptr, kFrame);
@@ -440,6 +448,68 @@ static void a_frozen_page_does_not_fall_back() {
   // A worker that really stops answering is still caught while frames run.
   d.start(luma.data(), nullptr, 0);
   runFrames(d, KpmWorkerLink::kPassTimeoutMs + 64.0);
+  CHECK(f.link.state() == KpmWorkerLink::State::Fallback);
+}
+
+// A covered or minimised window still renders, at about 1 frame per second (#26): only up to
+// KpmWorkerLink::kMaxFrameGapMs of each gap counts against the worker's deadlines.
+
+static void a_throttled_start_up_is_not_given_up() {
+  LinkFixture f;
+  WorkerKpmDetector d(f.link, nullptr, kFrame);
+  runThrottledFrames(d, 60000.0, 1000.0);  // module loading: 12 s active of 15
+  CHECK(f.link.state() == KpmWorkerLink::State::Starting);
+  f.link.onRuntimeLoaded();
+  runThrottledFrames(d, 20000.0, 1000.0);  // loaded: 4 s active of 5
+  CHECK(f.link.state() == KpmWorkerLink::State::Starting);
+  f.ready();
+  CHECK(f.link.state() == KpmWorkerLink::State::Worker);
+}
+
+static void a_throttled_pass_is_not_given_up() {
+  LinkFixture f;
+  WorkerKpmDetector d(f.link, nullptr, kFrame);
+  f.ready();
+  std::vector<unsigned char> luma(kFrame, 0);
+  gFakeNowMs += 5000.0;  // a long gap just before the pass
+  d.idle();
+  d.start(luma.data(), nullptr, 0);
+  runThrottledFrames(d, 8000.0, 1000.0);  // 1.6 s active of 2
+  CHECK(!d.idle() && f.link.state() == KpmWorkerLink::State::Worker);
+  f.link.onResult(f.transport->matches.back().gen, 1, {detectionAt(0)});
+  std::vector<NFTDetection> out;
+  int resultNum = -1;
+  CHECK(d.collect(out, resultNum) && out.size() == 1);
+}
+
+static void a_throttled_pass_is_still_given_up_eventually() {
+  LinkFixture f;
+  WorkerKpmDetector d(f.link, nullptr, kFrame);
+  f.ready();
+  std::vector<unsigned char> luma(kFrame, 0);
+  d.start(luma.data(), nullptr, 0);
+  runThrottledFrames(d, 12000.0, 1000.0);  // 2.4 s active
+  CHECK(f.link.state() == KpmWorkerLink::State::Fallback);
+}
+
+static void normal_frames_after_throttling_count_in_full() {
+  LinkFixture f;
+  WorkerKpmDetector d(f.link, nullptr, kFrame);
+  f.ready();
+  std::vector<unsigned char> luma(kFrame, 0);
+  d.start(luma.data(), nullptr, 0);
+  runThrottledFrames(d, 5000.0, 1000.0);  // 1 s active
+  runFrames(d, 900.0);
+  CHECK(f.link.state() == KpmWorkerLink::State::Worker);
+  runFrames(d, 200.0);
+  CHECK(f.link.state() == KpmWorkerLink::State::Fallback);
+}
+
+static void an_error_falls_back_at_once_while_throttled() {
+  LinkFixture f;
+  WorkerKpmDetector d(f.link, nullptr, kFrame);
+  runThrottledFrames(d, 3000.0, 1000.0);
+  f.link.onError("load failed");
   CHECK(f.link.state() == KpmWorkerLink::State::Fallback);
 }
 
@@ -793,6 +863,11 @@ static const TestCase kTests[] = {
     {"falls_back_when_a_pass_never_answers", falls_back_when_a_pass_never_answers},
     {"falls_back_when_disabled_or_unavailable", falls_back_when_disabled_or_unavailable},
     {"a_frozen_page_does_not_fall_back", a_frozen_page_does_not_fall_back},
+    {"a_throttled_start_up_is_not_given_up", a_throttled_start_up_is_not_given_up},
+    {"a_throttled_pass_is_not_given_up", a_throttled_pass_is_not_given_up},
+    {"a_throttled_pass_is_still_given_up_eventually", a_throttled_pass_is_still_given_up_eventually},
+    {"normal_frames_after_throttling_count_in_full", normal_frames_after_throttling_count_in_full},
+    {"an_error_falls_back_at_once_while_throttled", an_error_falls_back_at_once_while_throttled},
     {"fallback_detects_on_the_core_handle", fallback_detects_on_the_core_handle},
     {"fallback_after_a_failed_pass_detects_next", fallback_after_a_failed_pass_detects_next},
     {"fallback_without_a_handle_detects_nothing", fallback_without_a_handle_detects_nothing},
