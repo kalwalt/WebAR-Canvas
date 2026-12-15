@@ -58,8 +58,9 @@ One short check by the maintainer at the end, only if wanted: the tab background
 
 ## Tests (TDD, `nft_tests.cpp`, fake clock and fake transport)
 
-- Polls every 1000 ms for 30 s with no answer, during start-up and during a pass: no fallback.
-- The same at 1000 ms after a 2 s normal-rate stretch: still no fallback; then polls every 33 ms with no answer: fallback after the deadline's active time.
+- Polls every 1000 ms with no answer: no fallback for 60 s while the module loads (12 s active of 15), 20 s once it has loaded (4 s of 5), 8 s during a pass (1.6 s of 2); the answer then still counts.
+- A pass throttled past its active deadline (12 s at 1 Hz) does fall back: the deadline is stretched, not removed.
+- Normal-rate polls after a throttled stretch: fallback when the active time reaches the deadline.
 - A 60 s freeze: no fallback (existing).
 - Normal polls with no answer: fallback at the deadline, unchanged (existing).
 - A fallback's details name the state, module loaded, markers pending and the deadline.
