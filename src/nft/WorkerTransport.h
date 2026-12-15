@@ -25,6 +25,8 @@ class WorkerTransport final : public KpmTransport {
   void sendMarkers(std::vector<KpmMarkerData> &markers) override;
   void sendMatch(int gen, const unsigned char *luma, int size, const int *skipPages, int skipNum) override;
   void terminate() override;
+  /** Sets Module.webarKpmWorker = { state, reason, details, visibility, focused, timeMs } (#26). */
+  void reportStatus(const char *state, const std::string &reason, const std::string &details) override;
 
   /** False when the page set Module.webarConfig.kpmWorker = false (or ?kpmWorker=0 in the shell). */
   static bool enabledByPage();

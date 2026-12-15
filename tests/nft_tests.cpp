@@ -233,6 +233,10 @@ struct FakeTransport : KpmTransport {
     matches.push_back({gen, std::vector<int>(skipPages, skipPages + skipNum), size});
   }
   void terminate() override { ++terminated; }
+  std::vector<std::string> statuses;  // "worker", "fallback", in order (#26)
+  void reportStatus(const char *state, const std::string &, const std::string &) override {
+    statuses.push_back(state);
+  }
 };
 
 static double gFakeNowMs = 0.0;
@@ -511,6 +515,40 @@ static void an_error_falls_back_at_once_while_throttled() {
   runThrottledFrames(d, 3000.0, 1000.0);
   f.link.onError("load failed");
   CHECK(f.link.state() == KpmWorkerLink::State::Fallback);
+}
+
+static void fallback_details_name_the_state() {
+  LinkFixture f;
+  WorkerKpmDetector d(f.link, nullptr, kFrame);
+  f.link.onRuntimeLoaded();
+  runThrottledFrames(d, 4000.0, 1000.0);  // 0.8 s active
+  runFrames(d, KpmWorkerLink::kReadyTimeoutMs);
+  CHECK(f.link.state() == KpmWorkerLink::State::Fallback);
+  const std::string &s = f.link.fallbackDetails();
+  CHECK(s.find("was starting") != std::string::npos);
+  CHECK(s.find("module loaded") != std::string::npos);
+  CHECK(s.find("markers pending 1") != std::string::npos);
+  CHECK(s.find("pass none") != std::string::npos);
+  CHECK(s.find("last frame gap 16 ms") != std::string::npos);
+  CHECK(!f.transport->statuses.empty() && f.transport->statuses.back() == "fallback");
+  // Before any camera: details exist and read no unset times.
+  LinkFixture disabled(false);
+  CHECK(disabled.link.fallbackDetails().find("waited 0 ms active / 0 ms wall") != std::string::npos);
+  CHECK(disabled.transport->statuses == std::vector<std::string>{"fallback"});
+}
+
+static void a_pass_timeout_names_the_pass() {
+  LinkFixture f;
+  WorkerKpmDetector d(f.link, nullptr, kFrame);
+  f.ready();
+  CHECK(!f.transport->statuses.empty() && f.transport->statuses.back() == "worker");
+  std::vector<unsigned char> luma(kFrame, 0);
+  d.start(luma.data(), nullptr, 0);
+  runFrames(d, KpmWorkerLink::kPassTimeoutMs + 64.0);
+  const std::string &s = f.link.fallbackDetails();
+  CHECK(s.find("was worker") != std::string::npos);
+  CHECK(s.find("pass running gen") != std::string::npos);
+  CHECK(f.link.fallbackReason() == "a pass got no result within 2 s");
 }
 
 static void falls_back_when_disabled_or_unavailable() {
@@ -868,6 +906,8 @@ static const TestCase kTests[] = {
     {"a_throttled_pass_is_still_given_up_eventually", a_throttled_pass_is_still_given_up_eventually},
     {"normal_frames_after_throttling_count_in_full", normal_frames_after_throttling_count_in_full},
     {"an_error_falls_back_at_once_while_throttled", an_error_falls_back_at_once_while_throttled},
+    {"fallback_details_name_the_state", fallback_details_name_the_state},
+    {"a_pass_timeout_names_the_pass", a_pass_timeout_names_the_pass},
     {"fallback_detects_on_the_core_handle", fallback_detects_on_the_core_handle},
     {"fallback_after_a_failed_pass_detects_next", fallback_after_a_failed_pass_detects_next},
     {"fallback_without_a_handle_detects_nothing", fallback_without_a_handle_detects_nothing},

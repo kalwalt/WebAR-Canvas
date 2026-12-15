@@ -121,6 +121,20 @@ EM_JS(void, webar_kpm_terminate, (int id), {
   entry.worker.terminate();
 });
 
+// The link's state for the page and for measurement scripts (#26). visibility and focused are
+// read now: a covered or minimised window reports itself visible and focused while it runs at 1 Hz.
+EM_JS(void, webar_kpm_report_status, (const char *state, const char *reason, const char *details), {
+  var hasDocument = typeof document !== 'undefined';
+  Module.webarKpmWorker = {
+    state: UTF8ToString(state),
+    reason: UTF8ToString(reason),
+    details: UTF8ToString(details),
+    visibility: hasDocument ? document.visibilityState : 'unknown',
+    focused: hasDocument && typeof document.hasFocus === 'function' ? document.hasFocus() : false,
+    timeMs: typeof performance !== 'undefined' ? performance.now() : 0
+  };
+});
+
 EM_JS(int, webar_kpm_enabled_by_page, (), {
   var config = Module.webarConfig;
   return (config && typeof config === 'object' && config.kpmWorker === false) ? 0 : 1;
@@ -182,6 +196,10 @@ void WorkerTransport::sendMatch(int gen, const unsigned char *luma, int size, co
 void WorkerTransport::terminate() {
   if (m_id) webar_kpm_terminate(m_id);
   m_id = 0;
+}
+
+void WorkerTransport::reportStatus(const char *state, const std::string &reason, const std::string &details) {
+  webar_kpm_report_status(state, reason.c_str(), details.c_str());
 }
 
 bool WorkerTransport::enabledByPage() { return webar_kpm_enabled_by_page() != 0; }

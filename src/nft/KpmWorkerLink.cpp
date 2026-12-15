@@ -2,6 +2,7 @@
 
 #include <WebARKitTrackers/WebARKitNFT/NFTTrackingConfig.h>  // nftDefaultClockMs
 
+#include <cstdio>
 #include <utility>
 
 KpmCamera kpmCameraFromParam(const ARParam &param) {
@@ -48,6 +49,7 @@ void KpmWorkerLink::setCamera(const KpmCamera &camera) {
   m_state = State::Starting;
   m_hasCamera = true;
   m_initSentMs = now();
+  m_initSentWallMs = m_initSentMs;
   m_lastPollMs = m_initSentMs;
 }
 
@@ -70,6 +72,7 @@ void KpmWorkerLink::poll() {
     m_initSentMs += gap - kMaxFrameGapMs;
     m_matchSentMs += gap - kMaxFrameGapMs;
   }
+  m_lastGapMs = gap;
   m_lastPollMs = t;
 
   // Until the worker's module has loaded, start-up includes fetching and compiling it.
@@ -90,6 +93,7 @@ bool KpmWorkerLink::startPass(const unsigned char *luma, int size, const int *sk
   m_transport->sendMatch(m_gen, luma, size, skipPages, skipNum);
   m_passRunning = true;
   m_matchSentMs = now();
+  m_matchSentWallMs = m_matchSentMs;
   m_lastPollMs = m_matchSentMs;
   return true;
 }
@@ -113,19 +117,47 @@ void KpmWorkerLink::abandonPass() {
 
 void KpmWorkerLink::fallBack(const std::string &reason) {
   if (m_state == State::Fallback) return;
+  m_fallbackDetails = describe();
   m_state = State::Fallback;
   m_fallbackReason = reason;
   m_passRunning = false;
   m_hasResult = false;
   m_detections.clear();
   if (m_transport && m_started) m_transport->terminate();
-  ARLOGw("KPM worker unavailable (%s): running KPM on the main thread\n", reason.c_str());
+  ARLOGw("KPM worker unavailable (%s; %s): running KPM on the main thread\n", reason.c_str(),
+         m_fallbackDetails.c_str());
+  if (m_transport) m_transport->reportStatus("fallback", m_fallbackReason, m_fallbackDetails);
+}
+
+std::string KpmWorkerLink::describe() const {
+  // The deadline that applied: start-up once a camera was sent, or the running pass.
+  const double t = now();
+  double active = 0.0, wall = 0.0;
+  if (m_state == State::Starting && m_hasCamera) {
+    active = t - m_initSentMs;
+    wall = t - m_initSentWallMs;
+  } else if (m_state == State::Worker && m_passRunning) {
+    active = t - m_matchSentMs;
+    wall = t - m_matchSentWallMs;
+  }
+  char pass[32];
+  if (m_passRunning)
+    std::snprintf(pass, sizeof(pass), "running gen %d", m_gen);
+  else
+    std::snprintf(pass, sizeof(pass), "none");
+  char text[256];
+  std::snprintf(text, sizeof(text),
+                "was %s, module %s, markers pending %d, init %d, pass %s, waited %.0f ms active / %.0f ms wall, "
+                "last frame gap %.0f ms",
+                m_state == State::Worker ? "worker" : "starting", m_runtimeLoaded ? "loaded" : "loading",
+                m_markersPending, m_initCount, pass, active, wall, m_lastGapMs);
+  return text;
 }
 
 void KpmWorkerLink::onRuntimeLoaded() {
   if (m_state == State::Fallback) return;
   m_runtimeLoaded = true;
-  if (m_state == State::Starting) m_initSentMs = now();  // the 5 s for ready start now
+  if (m_state == State::Starting) m_initSentMs = m_initSentWallMs = now();  // the 5 s for ready start now
 }
 
 void KpmWorkerLink::onMarkersLoaded(int initCount) {
@@ -139,6 +171,7 @@ void KpmWorkerLink::onReady() {
   if (m_state != State::Starting) return;
   m_state = State::Worker;
   ARLOGi("KPM worker ready\n");
+  if (m_transport) m_transport->reportStatus("worker", std::string(), std::string());
 }
 
 void KpmWorkerLink::onResult(int gen, int resultNum, std::vector<NFTDetection> detections) {
