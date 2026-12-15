@@ -7,6 +7,7 @@
 
 #include <array>
 #include <memory>
+#include <string>
 #include <vector>
 
 class ARNFTTracker;
@@ -58,6 +59,10 @@ protected:
   // True on a tick that captured and tracked a new camera frame (poses change only then).
   bool isNewCameraFrame() const { return frameCaptured; }
 
+  // The display (#30): drawing buffer, viewport, video crop, tracking-frame mapping (ARDisplay.h).
+  // Follows the canvas's CSS size, devicePixelRatio and the video's size, polled every tick.
+  const ARDisplayLayout &getDisplayLayout() const { return displayLayout; }
+
   // Internal step just before update() every tick (ARBaseApp applies the marker anchors here).
   virtual void beforeUpdate() {}
 
@@ -76,6 +81,11 @@ private:
   void updateVideoFrame();
   void dispatchMarkerEvents();
   float nextDeltaTime(); // seconds since the previous tick (computeDeltaSeconds)
+  // Reads the display state and, when it changed, applies a new layout (canvas size, renderer
+  // display, display projection). True when the state could be read.
+  bool pollDisplay(ARDisplayInput &input) const;
+  void applyDisplayState();
+  void applyDisplayLayout(const ARDisplayLayout &layout);
 
   std::unique_ptr<ARNFTTracker> nftTracker;
   bool frameCaptured = false;
@@ -85,6 +95,14 @@ private:
   std::vector<std::array<float, 16>> markerPoses; // per marker, from the last processed frame
 
   std::unique_ptr<IARRenderer> renderer;
+
+  // Display (#30)
+  std::string canvasSelector;
+  ARDisplayInput displayInput;   // the last polled state that was applied
+  ARDisplayLayout displayLayout; // the layout in use
+  double trackerProjection[16] = {0}; // the tracker's lens, for the tracking frame
+  double nearPlane = 0.0, farPlane = 0.0;
+  bool projectionKnown = false;
 };
 
 #endif

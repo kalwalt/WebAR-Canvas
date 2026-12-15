@@ -9,6 +9,10 @@ material {
         {
             type : sampler2d,
             name : videoTexture
+        },
+        {
+            type : float4,
+            name : uvTransform
         }
     ],
     requires : [
@@ -19,6 +23,9 @@ material {
 fragment {
     void material(inout MaterialInputs material) {
         prepareMaterial(material);
-        material.baseColor = texture(materialParams_videoTexture, getUV0());
+        // The display's crop (#30, ARDisplay.h): scale and offset about the centre.
+        float2 uv = (getUV0() - 0.5) * materialParams.uvTransform.xy + 0.5 +
+                    materialParams.uvTransform.zw;
+        material.baseColor = texture(materialParams_videoTexture, uv);
     }
 }

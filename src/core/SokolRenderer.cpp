@@ -15,11 +15,13 @@ namespace {
 // does by default for its materials (flipUV), so the video shows the same way up on both
 // backends: texImage2D from a <video> puts the image's top row at v = 0.
 const char *kVideoVertexShader = R"(#version 300 es
+uniform vec4 uv_transform; // the display's crop (#30): scale.xy, offset.zw about the centre
 in vec2 position;
 out vec2 uv;
 void main() {
   gl_Position = vec4(position, 1.0, 1.0);
-  uv = vec2(position.x * 0.5 + 0.5, 0.5 - position.y * 0.5);
+  vec2 base = vec2(position.x * 0.5 + 0.5, 0.5 - position.y * 0.5);
+  uv = (base - 0.5) * uv_transform.xy + 0.5 + uv_transform.zw;
 }
 )";
 
@@ -77,9 +79,11 @@ SokolRenderer::~SokolRenderer() {
   }
 }
 
-bool SokolRenderer::init(const char *canvasSelector, int w, int h) {
+bool SokolRenderer::init(const char *canvasSelector, int w, int h, int videoWidth,
+                         int videoHeight) {
   width = w;
   height = h;
+  viewport = {0, 0, w, h};
 
   // The same WebGL 2 context as FilamentRenderer: depth, no stencil, no MSAA, opaque.
   EmscriptenWebGLContextAttributes attr;
@@ -117,13 +121,23 @@ bool SokolRenderer::init(const char *canvasSelector, int w, int h) {
   }
   ready = true;
   printf("WebGL 2 Context created and active. sokol_gfx initialized.\n");
-  return createVideoBackground() && createMeshPipeline();
+  return createVideoBackground(videoWidth, videoHeight) && createMeshPipeline();
 }
 
-bool SokolRenderer::createVideoBackground() {
+void SokolRenderer::setDisplay(const ARDisplayLayout &layout) {
+  width = layout.bufferWidth; // the canvas element already has this size
+  height = layout.bufferHeight;
+  viewport = layout.viewport;
+  uvTransform[0] = layout.uvScale[0];
+  uvTransform[1] = layout.uvScale[1];
+  uvTransform[2] = layout.uvOffset[0];
+  uvTransform[3] = layout.uvOffset[1];
+}
+
+bool SokolRenderer::createVideoBackground(int videoWidth, int videoHeight) {
   // The WebGL texture the camera video is copied into (ARVideoTexture, shared with Filament).
   // Created with raw GL calls: sokol's cached GL state is reset before sokol is used again.
-  videoTextureId = createVideoTexture(width, height);
+  videoTextureId = createVideoTexture(videoWidth, videoHeight);
   // sokol's GL samplers always use a mipmap min filter (LINEAR_MIPMAP_NEAREST here), and sokol
   // limits the mip levels only of the textures it allocates itself. Without this, the injected
   // one-level texture is incomplete and samples black.
@@ -138,8 +152,8 @@ bool SokolRenderer::createVideoBackground() {
   // how the shader samples it.
   sg_image_desc image = {};
   image.type = SG_IMAGETYPE_2D;
-  image.width = width;
-  image.height = height;
+  image.width = videoWidth; // descriptive only: sokol neither allocates nor uploads it
+  image.height = videoHeight;
   image.num_mipmaps = 1;
   image.pixel_format = SG_PIXELFORMAT_RGBA8;
   image.gl_texture = videoTextureId;
@@ -171,6 +185,10 @@ bool SokolRenderer::createVideoBackground() {
   shader.fragment_func.source = kVideoFragmentShader;
   shader.attrs[0].base_type = SG_SHADERATTRBASETYPE_FLOAT;
   shader.attrs[0].glsl_name = "position";
+  shader.uniform_blocks[0].stage = SG_SHADERSTAGE_VERTEX;
+  shader.uniform_blocks[0].size = 4 * sizeof(float);
+  shader.uniform_blocks[0].glsl_uniforms[0].type = SG_UNIFORMTYPE_FLOAT4;
+  shader.uniform_blocks[0].glsl_uniforms[0].glsl_name = "uv_transform";
   shader.views[0].texture.stage = SG_SHADERSTAGE_FRAGMENT;
   shader.views[0].texture.image_type = SG_IMAGETYPE_2D;
   shader.views[0].texture.sample_type = SG_IMAGESAMPLETYPE_FLOAT;
@@ -312,6 +330,9 @@ void SokolRenderer::render() {
   pass.swapchain.depth_format = SG_PIXELFORMAT_DEPTH;
   pass.swapchain.gl.framebuffer = 0; // the canvas
   sg_begin_pass(&pass);
+  // The viewport (the whole buffer, or the letterboxed image for contain) for the video and
+  // the meshes; the clear above covers the whole buffer.
+  sg_apply_viewport(viewport.x, viewport.y, viewport.width, viewport.height, false);
 
   sg_bindings video = {};
   video.vertex_buffers[0] = videoQuad;
@@ -319,6 +340,8 @@ void SokolRenderer::render() {
   video.samplers[0] = videoSampler;
   sg_apply_pipeline(videoPipeline);
   sg_apply_bindings(&video);
+  const sg_range videoUniforms = {uvTransform, sizeof(uvTransform)};
+  sg_apply_uniforms(0, &videoUniforms);
   sg_draw(0, 4, 1);
 
   // The meshes, over the video, with depth testing.

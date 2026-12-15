@@ -1,8 +1,8 @@
 // Emscripten HTML5 input -> ARBaseApp hooks (#2 phase 4): touch, mouse and window resize.
-// Coordinates are drawing-buffer pixels of the canvas (clientToCanvas in core/ARInput.h).
+// Coordinates are tracking-frame pixels (#30: clientToTrackingFrame in core/ARDisplay.h).
 
 #include "core/ARBaseApp.h"
-#include "core/ARInput.h"
+#include "core/ARDisplay.h"
 
 #include <emscripten.h>
 #include <emscripten/html5.h>
@@ -31,20 +31,14 @@ struct ARInputBridge {
   static unsigned mouseButtonsDown; // bit per button whose mouseDown reached the app
   static std::vector<int> touchesDown; // touch identifiers whose touchDown reached the app
 
-  // Client coordinates to canvas pixels; false on a letterbox bar or outside the canvas,
-  // unless clamped (up events), which maps such points to the image's nearest edge.
+  // Client coordinates to tracking-frame pixels through the current display layout; false on
+  // a letterbox bar (contain) or outside the canvas, unless clamped (up events), which maps such
+  // points to the image's nearest edge.
   static bool toCanvas(double clientX, double clientY, float &x, float &y, bool clamped = false) {
     double rect[4];
-    int width = 0, height = 0;
-    if (!webar_canvas_rect(selector.c_str(), rect) ||
-        emscripten_get_canvas_element_size(selector.c_str(), &width, &height) !=
-            EMSCRIPTEN_RESULT_SUCCESS) {
-      return false;
-    }
-    return clamped ? clientToCanvasClamped(clientX, clientY, rect[0], rect[1], rect[2], rect[3],
-                                           width, height, x, y)
-                   : clientToCanvas(clientX, clientY, rect[0], rect[1], rect[2], rect[3], width,
-                                    height, x, y);
+    if (!webar_canvas_rect(selector.c_str(), rect)) return false;
+    return clientToTrackingFrame(clientX, clientY, rect[0], rect[1], app->getDisplayLayout(),
+                                 clamped, x, y);
   }
 
   static EM_BOOL onTouch(int eventType, const EmscriptenTouchEvent *event, void *) {

@@ -324,7 +324,7 @@ if(WEBAR_CANVAS_BUILD_TESTS)
         )
     endif()
 
-    # Pure C++ parts of the framework core (src/core/AREvents.h, ARAppConfig.h, ARAnchor.h, ARInput.h,
+    # Pure C++ parts of the framework core (src/core/AREvents.h, ARAppConfig.h, ARAnchor.h, ARDisplay.h,
     # ARMeshAnchors.h, ARPrimitives.h): no renderer, no tracker.
     add_executable(core_tests tests/core_tests.cpp)
     target_include_directories(core_tests PRIVATE src/)
