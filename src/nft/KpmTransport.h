@@ -7,6 +7,7 @@
 
 #include <AR/ar.h>
 
+#include <string>
 #include <vector>
 
 /** The camera the worker matches with: an ARParam already resized to the frame, as plain numbers. */
@@ -53,6 +54,12 @@ class KpmTransport {
 
   /** Stops the worker; nothing arrives after this. */
   virtual void terminate() = 0;
+
+  /**
+   * The link's state for the page (#26): "worker" when the worker is ready, "fallback" with the
+   * reason and the details when it is given up. Called whether or not the worker was started.
+   */
+  virtual void reportStatus(const char * /*state*/, const std::string & /*reason*/, const std::string & /*details*/) {}
 };
 
 #endif  // WEBAR_KPM_TRANSPORT_H

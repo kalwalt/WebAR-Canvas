@@ -24,6 +24,10 @@ class KpmWorkerLink {
   static constexpr double kReadyTimeoutMs = 5000.0;  // from init (or the module loaded) to ready
   static constexpr double kLoadTimeoutMs = 15000.0;  // from init to ready while the worker's module loads
   static constexpr double kPassTimeoutMs = 2000.0;   // from match to result (a pass is ~45 ms on a desktop)
+  // The deadlines above count active time (#26): of each gap between two polls (frames), at most
+  // this much; a throttled page (1 Hz) spends 10 s per 2 s, a frozen one 200 ms per resume.
+  // Frames slower than this (a slow phone) stretch the deadlines a little; they never shorten.
+  static constexpr double kMaxFrameGapMs = 200.0;
 
   /**
    * @param transport the channel to the worker; owned. Null means no worker: fallback at once.
@@ -39,6 +43,13 @@ class KpmWorkerLink {
   State state() const { return m_state; }
   /** Why the link fell back (empty while it has not). */
   const std::string &fallbackReason() const { return m_fallbackReason; }
+  /**
+   * The link's state when it fell back (#26; empty while it has not): "was <starting|worker>,
+   * module <loaded|loading>, markers pending <n>, init <n>, pass <running gen <g>|none>, waited
+   * <a> ms active / <w> ms wall, last frame gap <g> ms". "waited" runs from the start of the
+   * deadline that applied (start-up with a camera, or the running pass), 0 when none did.
+   */
+  const std::string &fallbackDetails() const { return m_fallbackDetails; }
 
   // --- From the detector (main thread) ---
 
@@ -75,18 +86,24 @@ class KpmWorkerLink {
 
  private:
   double now() const;
+  /** The fallbackDetails() text for the current state. */
+  std::string describe() const;
 
   std::unique_ptr<KpmTransport> m_transport;
   double (*m_clock)();
   State m_state = State::Starting;
   std::string m_fallbackReason;
+  std::string m_fallbackDetails;
   bool m_started = false;
   bool m_hasCamera = false;
   double m_initSentMs = 0.0;
   int m_gen = 0;
   bool m_passRunning = false;
   double m_matchSentMs = 0.0;
-  double m_lastPollMs = 0.0;  // to tell a frozen page (no frames) from a silent worker
+  double m_initSentWallMs = 0.0;   // m_initSentMs before the deadline moves (fallback details)
+  double m_matchSentWallMs = 0.0;  // m_matchSentMs before the deadline moves (fallback details)
+  double m_lastGapMs = 0.0;        // the gap seen by the last poll (fallback details)
+  double m_lastPollMs = 0.0;  // to tell a frozen or throttled page (few frames) from a silent worker
   int m_initCount = 0;
   int m_markersPending = 0;    // markers messages of the current init not confirmed yet
   bool m_runtimeLoaded = false;
