@@ -25,7 +25,8 @@ class KpmWorkerLink {
   static constexpr double kLoadTimeoutMs = 15000.0;  // from init to ready while the worker's module loads
   static constexpr double kPassTimeoutMs = 2000.0;   // from match to result (a pass is ~45 ms on a desktop)
   // The deadlines above count active time (#26): of each gap between two polls (frames), at most
-  // this much; a throttled page (1 Hz) spends 10 s per 2 s, a frozen one none.
+  // this much; a throttled page (1 Hz) spends 10 s per 2 s, a frozen one 200 ms per resume.
+  // Frames slower than this (a slow phone) stretch the deadlines a little; they never shorten.
   static constexpr double kMaxFrameGapMs = 200.0;
 
   /**

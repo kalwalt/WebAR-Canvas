@@ -72,7 +72,9 @@ void KpmWorkerLink::poll() {
     m_initSentMs += gap - kMaxFrameGapMs;
     m_matchSentMs += gap - kMaxFrameGapMs;
   }
-  m_lastGapMs = gap;
+  // The core polls two or three times per frame: keep the gap between frames, not the ~0 between
+  // polls of one frame.
+  if (gap >= 1.0) m_lastGapMs = gap;
   m_lastPollMs = t;
 
   // Until the worker's module has loaded, start-up includes fetching and compiling it.
@@ -157,7 +159,12 @@ std::string KpmWorkerLink::describe() const {
 void KpmWorkerLink::onRuntimeLoaded() {
   if (m_state == State::Fallback) return;
   m_runtimeLoaded = true;
-  if (m_state == State::Starting) m_initSentMs = m_initSentWallMs = now();  // the 5 s for ready start now
+  if (m_state == State::Starting) {
+    // The 5 s for ready start now. A pause before the load (a hidden tab still gets the
+    // worker's messages) must not move this new deadline at the next poll.
+    m_initSentMs = m_initSentWallMs = now();
+    m_lastPollMs = m_initSentMs;
+  }
 }
 
 void KpmWorkerLink::onMarkersLoaded(int initCount) {

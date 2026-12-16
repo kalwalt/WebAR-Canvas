@@ -517,6 +517,33 @@ static void an_error_falls_back_at_once_while_throttled() {
   CHECK(f.link.state() == KpmWorkerLink::State::Fallback);
 }
 
+static void the_ready_deadline_counts_from_the_load() {
+  // The module loads while the tab is hidden (no frames): the pause before the load must not
+  // be credited to the ready deadline, which starts at the load.
+  LinkFixture f;
+  WorkerKpmDetector d(f.link, nullptr, kFrame);
+  d.idle();
+  gFakeNowMs += 500000.0;
+  f.link.onRuntimeLoaded();
+  gFakeNowMs += 100000.0;
+  d.idle();
+  runFrames(d, KpmWorkerLink::kReadyTimeoutMs + 64.0);
+  CHECK(f.link.state() == KpmWorkerLink::State::Fallback);
+}
+
+static void an_error_names_the_frame_gap() {
+  // The core polls two or three times per frame; the details keep the gap between frames.
+  LinkFixture f;
+  WorkerKpmDetector d(f.link, nullptr, kFrame);
+  for (int i = 0; i < 3; i++) {
+    gFakeNowMs += 1000.0;
+    d.idle();
+    d.idle();
+  }
+  f.link.onError("lost");
+  CHECK(f.link.fallbackDetails().find("last frame gap 1000 ms") != std::string::npos);
+}
+
 static void fallback_details_name_the_state() {
   LinkFixture f;
   WorkerKpmDetector d(f.link, nullptr, kFrame);
@@ -906,6 +933,8 @@ static const TestCase kTests[] = {
     {"a_throttled_pass_is_still_given_up_eventually", a_throttled_pass_is_still_given_up_eventually},
     {"normal_frames_after_throttling_count_in_full", normal_frames_after_throttling_count_in_full},
     {"an_error_falls_back_at_once_while_throttled", an_error_falls_back_at_once_while_throttled},
+    {"the_ready_deadline_counts_from_the_load", the_ready_deadline_counts_from_the_load},
+    {"an_error_names_the_frame_gap", an_error_names_the_frame_gap},
     {"fallback_details_name_the_state", fallback_details_name_the_state},
     {"a_pass_timeout_names_the_pass", a_pass_timeout_names_the_pass},
     {"fallback_detects_on_the_core_handle", fallback_detects_on_the_core_handle},
